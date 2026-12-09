@@ -7,11 +7,22 @@ import { supabase } from './lib/supabase';
 function App() {
   const [session, setSession] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [vehicles, setVehicles] = useState([]);
+  const [page, setPage] = useState('dashboard');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [vehicles, setVehicles] = useState([]);
-  const [error, setError] = useState('');
+  const [editing, setEditing] = useState(null);
+  const [showForm, setShowForm] = useState(false);
+
+  const emptyVehicle = {
+    name: '',
+    registration: '',
+    vehicle_type: 'thermique'
+  };
+
+  const [form, setForm] = useState(emptyVehicle);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
@@ -20,38 +31,31 @@ function App() {
     });
 
     const { data: listener } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
-        setSession(session);
-      }
+      (_event, session) => setSession(session)
     );
 
     return () => listener.subscription.unsubscribe();
   }, []);
 
   useEffect(() => {
-    if (!session) return;
-
-    async function loadVehicles() {
-      setLoading(true);
-      setError('');
-
-      const { data, error } = await supabase
-        .from('vehicles')
-        .select('*')
-        .eq('is_archived', false)
-        .order('name');
-
-      if (error) {
-        setError(error.message);
-      } else {
-        setVehicles(data || []);
-      }
-
-      setLoading(false);
-    }
-
-    loadVehicles();
+    if (session) loadVehicles();
   }, [session]);
+
+  async function loadVehicles() {
+    setLoading(true);
+    setError('');
+
+    const { data, error } = await supabase
+      .from('vehicles')
+      .select('*')
+      .eq('is_archived', false)
+      .order('name');
+
+    if (error) setError(error.message);
+    else setVehicles(data || []);
+
+    setLoading(false);
+  }
 
   async function handleLogin(event) {
     event.preventDefault();
@@ -65,14 +69,97 @@ function App() {
     if (error) setError(error.message);
   }
 
+  async function saveVehicle(event) {
+    event.preventDefault();
+    setError('');
+
+    const vehicleData = {
+      name: form.name.trim(),
+      registration: form.registration.trim() || null,
+      vehicle_type: form.vehicle_type
+    };
+
+    let result;
+
+    if (editing) {
+      result = await supabase
+        .from('vehicles')
+        .update(vehicleData)
+        .eq('id', editing.id);
+    } else {
+      result = await supabase
+        .from('vehicles')
+        .insert(vehicleData);
+    }
+
+    if (result.error) {
+      setError(result.error.message);
+      return;
+    }
+
+    setShowForm(false);
+    setEditing(null);
+    setForm(emptyVehicle);
+    await loadVehicles();
+  }
+
+  function openEdit(vehicle) {
+    setEditing(vehicle);
+    setForm({
+      name: vehicle.name || '',
+      registration: vehicle.registration || '',
+      vehicle_type: vehicle.vehicle_type || 'thermique'
+    });
+    setShowForm(true);
+    setError('');
+  }
+
+  function openAdd() {
+    setEditing(null);
+    setForm(emptyVehicle);
+    setShowForm(true);
+    setError('');
+  }
+
+  async function toggleGarage(vehicle) {
+    setError('');
+
+    const newValue = !vehicle.is_in_garage;
+
+    const { error } = await supabase
+      .from('vehicles')
+      .update({
+        is_in_garage: newValue,
+        garage_since: newValue ? new Date().toISOString() : null
+      })
+      .eq('id', vehicle.id);
+
+    if (error) setError(error.message);
+    else await loadVehicles();
+  }
+
+  async function archiveVehicle(vehicle) {
+    const confirmed = window.confirm(
+      `Archiver le véhicule ${vehicle.name} ? Son historique sera conservé.`
+    );
+
+    if (!confirmed) return;
+
+    const { error } = await supabase
+      .from('vehicles')
+      .update({ is_archived: true })
+      .eq('id', vehicle.id);
+
+    if (error) setError(error.message);
+    else await loadVehicles();
+  }
+
   async function handleLogout() {
     await supabase.auth.signOut();
     setVehicles([]);
   }
 
-  if (authLoading) {
-    return <p style={{ padding: 30 }}>Chargement...</p>;
-  }
+  if (authLoading) return <p>Chargement...</p>;
 
   if (!session) {
     return (
@@ -89,8 +176,7 @@ function App() {
           padding: 35,
           borderRadius: 14,
           width: '100%',
-          maxWidth: 400,
-          boxShadow: '0 4px 20px #00000010'
+          maxWidth: 400
         }}>
           <h1 style={{ color: '#173F35' }}>GESTION PARC</h1>
           <p>Connectez-vous à votre espace de gestion.</p>
@@ -113,29 +199,15 @@ function App() {
             style={{ width: '100%', padding: 12, margin: '8px 0 18px' }}
           />
 
-          {error && (
-            <p style={{ color: '#c0392b' }}>{error}</p>
-          )}
+          {error && <p style={{ color: '#c0392b' }}>{error}</p>}
 
-          <button type="submit" style={{
-            width: '100%',
-            padding: 13,
-            background: '#173F35',
-            color: 'white',
-            border: 0,
-            borderRadius: 8,
-            cursor: 'pointer'
-          }}>
-            Se connecter
-          </button>
+          <button type="submit">Se connecter</button>
         </form>
       </div>
     );
   }
 
-  const garageCount = vehicles.filter(
-    vehicle => vehicle.is_in_garage
-  ).length;
+  const garageCount = vehicles.filter(v => v.is_in_garage).length;
 
   return (
     <div className="app">
@@ -143,8 +215,18 @@ function App() {
         <h2>GESTION PARC</h2>
         <p>Mon entreprise</p>
         <nav>
-          <div className="active">Tableau de bord</div>
-          <div>Mes véhicules</div>
+          <div
+            className={page === 'dashboard' ? 'active' : ''}
+            onClick={() => { setPage('dashboard'); setShowForm(false); }}
+          >
+            Tableau de bord
+          </div>
+          <div
+            className={page === 'vehicles' ? 'active' : ''}
+            onClick={() => { setPage('vehicles'); setShowForm(false); }}
+          >
+            Mes véhicules
+          </div>
           <div>Contrôles quotidiens</div>
           <div>Contrôles hebdomadaires</div>
           <div>Anomalies</div>
@@ -155,73 +237,137 @@ function App() {
       <main className="content">
         <header>
           <div>
-            <h1>Tableau de bord</h1>
+            <h1>{page === 'dashboard' ? 'Tableau de bord' : 'Mes véhicules'}</h1>
             <p>Suivi et entretien de votre parc automobile</p>
           </div>
           <button onClick={handleLogout}>Déconnexion</button>
         </header>
 
-        <section className="welcome">
-          <h2>Bienvenue dans votre espace de gestion 👋</h2>
-          <p>Retrouvez ici toutes les informations de votre flotte de véhicules.</p>
-        </section>
+        {error && (
+          <p style={{ color: '#c0392b', background: '#fff0f0', padding: 12 }}>
+            {error}
+          </p>
+        )}
 
-        <section className="stats">
-          <article>
-            <span>Véhicules</span>
-            <strong>{vehicles.length}</strong>
-          </article>
-          <article>
-            <span>Contrôles du jour</span>
-            <strong>0 / {vehicles.length}</strong>
-          </article>
-          <article>
-            <span>Anomalies ouvertes</span>
-            <strong>0</strong>
-          </article>
-          <article>
-            <span>Véhicules au garage</span>
-            <strong>{garageCount}</strong>
-          </article>
-        </section>
+        {loading && <p>Chargement...</p>}
 
-        <section className="panel">
-          <h2>Mon parc automobile</h2>
+        {page === 'dashboard' && (
+          <>
+            <section className="welcome">
+              <h2>Bienvenue dans votre espace de gestion 👋</h2>
+              <p>Retrouvez ici toutes les informations de votre flotte de véhicules.</p>
+            </section>
 
-          {loading && <p>Chargement des véhicules...</p>}
+            <section className="stats">
+              <article><span>Véhicules</span><strong>{vehicles.length}</strong></article>
+              <article><span>Contrôles du jour</span><strong>0 / {vehicles.length}</strong></article>
+              <article><span>Anomalies ouvertes</span><strong>0</strong></article>
+              <article><span>Véhicules au garage</span><strong>{garageCount}</strong></article>
+            </section>
+          </>
+        )}
 
-          {error && (
-            <p style={{ color: '#c0392b' }}>
-              Erreur : {error}
-            </p>
-          )}
-
-          {!loading && !error && vehicles.length === 0 && (
-            <p>Aucun véhicule trouvé.</p>
-          )}
-
-          {vehicles.map(vehicle => (
-            <article key={vehicle.id} style={{
-              padding: 15,
-              marginTop: 12,
-              border: '1px solid #e5e7eb',
-              borderRadius: 10,
+        {page === 'vehicles' && (
+          <section className="panel">
+            <div style={{
               display: 'flex',
               justifyContent: 'space-between',
+              alignItems: 'center',
               flexWrap: 'wrap',
-              gap: 10
+              gap: 12
             }}>
-              <div>
-                <strong>{vehicle.name}</strong>
-                <p>{vehicle.registration || 'Immatriculation non renseignée'}</p>
-              </div>
-              <div>
-                {vehicle.vehicle_type === 'electrique' ? 'Électrique' : 'Thermique'}
-                <p>{vehicle.is_in_garage ? '🔧 Au garage' : '🟢 Disponible'}</p>
-              </div>
-            </article>
-          ))}
-        </section>
+              <h2>Mon parc automobile</h2>
+              <button onClick={openAdd}>+ Ajouter un véhicule</button>
+            </div>
+
+            {showForm && (
+              <form onSubmit={saveVehicle} style={{
+                background: '#f5f7f6',
+                padding: 20,
+                borderRadius: 10,
+                marginTop: 20
+              }}>
+                <h3>{editing ? 'Modifier le véhicule' : 'Nouveau véhicule'}</h3>
+
+                <label>Nom du véhicule</label>
+                <input
+                  value={form.name}
+                  onChange={e => setForm({ ...form, name: e.target.value })}
+                  required
+                  placeholder="Ex : VL 08"
+                  style={{ display: 'block', width: '100%', padding: 10, margin: '8px 0 15px' }}
+                />
+
+                <label>Immatriculation</label>
+                <input
+                  value={form.registration}
+                  onChange={e => setForm({ ...form, registration: e.target.value })}
+                  placeholder="Ex : AB-123-CD"
+                  style={{ display: 'block', width: '100%', padding: 10, margin: '8px 0 15px' }}
+                />
+
+                <label>Motorisation</label>
+                <select
+                  value={form.vehicle_type}
+                  onChange={e => setForm({ ...form, vehicle_type: e.target.value })}
+                  style={{ display: 'block', width: '100%', padding: 10, margin: '8px 0 15px' }}
+                >
+                  <option value="thermique">Thermique</option>
+                  <option value="electrique">Électrique</option>
+                </select>
+
+                <button type="submit">
+                  {editing ? 'Enregistrer les modifications' : 'Ajouter le véhicule'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setShowForm(false); setEditing(null); }}
+                  style={{ marginLeft: 10 }}
+                >
+                  Annuler
+                </button>
+              </form>
+            )}
+
+            {vehicles.map(vehicle => (
+              <article key={vehicle.id} style={{
+                padding: 18,
+                marginTop: 14,
+                border: '1px solid #e5e7eb',
+                borderRadius: 10,
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: 12
+              }}>
+                <div>
+                  <strong>{vehicle.name}</strong>
+                  <p style={{ margin: '5px 0', color: '#777' }}>
+                    {vehicle.registration || 'Immatriculation non renseignée'}
+                  </p>
+                  <span>{vehicle.vehicle_type === 'electrique' ? 'Électrique' : 'Thermique'}</span>
+                </div>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  <button onClick={() => toggleGarage(vehicle)}>
+                    {vehicle.is_in_garage ? 'Remettre disponible' : 'Mettre au garage'}
+                  </button>
+                  <button onClick={() => openEdit(vehicle)}>Modifier</button>
+                  <button onClick={() => archiveVehicle(vehicle)}>Archiver</button>
+                </div>
+
+                <p style={{ width: '100%', margin: 0 }}>
+                  {vehicle.is_in_garage ? '🔧 Au garage' : '🟢 Disponible'}
+                </p>
+              </article>
+            ))}
+
+            {!loading && vehicles.length === 0 && (
+              <p>Aucun véhicule actif pour le moment.</p>
+            )}
+          </section>
+        )}
       </main>
     </div>
   );
