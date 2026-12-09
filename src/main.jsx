@@ -5,12 +5,36 @@ import './style.css';
 import { supabase } from './lib/supabase';
 
 function App() {
+  const [session, setSession] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [loading, setLoading] = useState(false);
   const [vehicles, setVehicles] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session);
+      setAuthLoading(false);
+    });
+
+    const { data: listener } = supabase.auth.onAuthStateChange(
+      (_event, session) => {
+        setSession(session);
+      }
+    );
+
+    return () => listener.subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!session) return;
+
     async function loadVehicles() {
+      setLoading(true);
+      setError('');
+
       const { data, error } = await supabase
         .from('vehicles')
         .select('*')
@@ -27,7 +51,87 @@ function App() {
     }
 
     loadVehicles();
-  }, []);
+  }, [session]);
+
+  async function handleLogin(event) {
+    event.preventDefault();
+    setError('');
+
+    const { error } = await supabase.auth.signInWithPassword({
+      email,
+      password
+    });
+
+    if (error) setError(error.message);
+  }
+
+  async function handleLogout() {
+    await supabase.auth.signOut();
+    setVehicles([]);
+  }
+
+  if (authLoading) {
+    return <p style={{ padding: 30 }}>Chargement...</p>;
+  }
+
+  if (!session) {
+    return (
+      <div style={{
+        minHeight: '100vh',
+        display: 'flex',
+        justifyContent: 'center',
+        alignItems: 'center',
+        background: '#f3f5f4',
+        padding: 20
+      }}>
+        <form onSubmit={handleLogin} style={{
+          background: 'white',
+          padding: 35,
+          borderRadius: 14,
+          width: '100%',
+          maxWidth: 400,
+          boxShadow: '0 4px 20px #00000010'
+        }}>
+          <h1 style={{ color: '#173F35' }}>GESTION PARC</h1>
+          <p>Connectez-vous à votre espace de gestion.</p>
+
+          <label>Adresse e-mail</label>
+          <input
+            type="email"
+            value={email}
+            onChange={e => setEmail(e.target.value)}
+            required
+            style={{ width: '100%', padding: 12, margin: '8px 0 18px' }}
+          />
+
+          <label>Mot de passe</label>
+          <input
+            type="password"
+            value={password}
+            onChange={e => setPassword(e.target.value)}
+            required
+            style={{ width: '100%', padding: 12, margin: '8px 0 18px' }}
+          />
+
+          {error && (
+            <p style={{ color: '#c0392b' }}>{error}</p>
+          )}
+
+          <button type="submit" style={{
+            width: '100%',
+            padding: 13,
+            background: '#173F35',
+            color: 'white',
+            border: 0,
+            borderRadius: 8,
+            cursor: 'pointer'
+          }}>
+            Se connecter
+          </button>
+        </form>
+      </div>
+    );
+  }
 
   const garageCount = vehicles.filter(
     vehicle => vehicle.is_in_garage
@@ -54,20 +158,18 @@ function App() {
             <h1>Tableau de bord</h1>
             <p>Suivi et entretien de votre parc automobile</p>
           </div>
-          <span>Administration</span>
+          <button onClick={handleLogout}>Déconnexion</button>
         </header>
 
         <section className="welcome">
           <h2>Bienvenue dans votre espace de gestion 👋</h2>
-          <p>
-            Retrouvez ici toutes les informations de votre flotte de véhicules.
-          </p>
+          <p>Retrouvez ici toutes les informations de votre flotte de véhicules.</p>
         </section>
 
         <section className="stats">
           <article>
             <span>Véhicules</span>
-            <strong>{loading ? '...' : vehicles.length}</strong>
+            <strong>{vehicles.length}</strong>
           </article>
           <article>
             <span>Contrôles du jour</span>
@@ -79,7 +181,7 @@ function App() {
           </article>
           <article>
             <span>Véhicules au garage</span>
-            <strong>{loading ? '...' : garageCount}</strong>
+            <strong>{garageCount}</strong>
           </article>
         </section>
 
@@ -90,45 +192,32 @@ function App() {
 
           {error && (
             <p style={{ color: '#c0392b' }}>
-              Erreur de connexion à Supabase : {error}
+              Erreur : {error}
             </p>
           )}
 
           {!loading && !error && vehicles.length === 0 && (
-            <p>Aucun véhicule trouvé dans la base de données.</p>
+            <p>Aucun véhicule trouvé.</p>
           )}
 
-          {!loading && !error && vehicles.map(vehicle => (
-            <article
-              key={vehicle.id}
-              style={{
-                padding: '15px',
-                marginTop: '12px',
-                border: '1px solid #e5e7eb',
-                borderRadius: '10px',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                gap: '10px'
-              }}
-            >
+          {vehicles.map(vehicle => (
+            <article key={vehicle.id} style={{
+              padding: 15,
+              marginTop: 12,
+              border: '1px solid #e5e7eb',
+              borderRadius: 10,
+              display: 'flex',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10
+            }}>
               <div>
                 <strong>{vehicle.name}</strong>
-                <p style={{ margin: '5px 0 0', color: '#777' }}>
-                  {vehicle.registration || 'Immatriculation non renseignée'}
-                </p>
+                <p>{vehicle.registration || 'Immatriculation non renseignée'}</p>
               </div>
-
-              <div style={{ textAlign: 'right' }}>
-                <span>
-                  {vehicle.vehicle_type === 'electrique'
-                    ? 'Électrique'
-                    : 'Thermique'}
-                </span>
-                <p style={{ margin: '5px 0 0' }}>
-                  {vehicle.is_in_garage ? '🔧 Au garage' : '🟢 Disponible'}
-                </p>
+              <div>
+                {vehicle.vehicle_type === 'electrique' ? 'Électrique' : 'Thermique'}
+                <p>{vehicle.is_in_garage ? '🔧 Au garage' : '🟢 Disponible'}</p>
               </div>
             </article>
           ))}
