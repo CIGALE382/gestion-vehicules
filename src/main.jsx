@@ -10,19 +10,25 @@ function App() {
   const [vehicles, setVehicles] = useState([]);
   const [page, setPage] = useState('dashboard');
   const [loading, setLoading] = useState(false);
+  const [checklistLoading, setChecklistLoading] = useState(false);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [editing, setEditing] = useState(null);
   const [showForm, setShowForm] = useState(false);
 
-  const emptyVehicle = {
+  const [form, setForm] = useState({
     name: '',
     registration: '',
     vehicle_type: 'thermique'
-  };
+  });
 
-  const [form, setForm] = useState(emptyVehicle);
+  const [template, setTemplate] = useState(null);
+  const [items, setItems] = useState([]);
+  const [selectedVehicle, setSelectedVehicle] = useState('');
+  const [answers, setAnswers] = useState({});
+  const [comments, setComments] = useState({});
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
@@ -41,6 +47,12 @@ function App() {
     if (session) loadVehicles();
   }, [session]);
 
+  useEffect(() => {
+    if (session && page === 'daily') {
+      loadDailyChecklist();
+    }
+  }, [session, page]);
+
   async function loadVehicles() {
     setLoading(true);
     setError('');
@@ -55,6 +67,50 @@ function App() {
     else setVehicles(data || []);
 
     setLoading(false);
+  }
+
+  async function loadDailyChecklist() {
+    setChecklistLoading(true);
+    setError('');
+    setSuccess('');
+
+    const { data: templateData, error: templateError } = await supabase
+      .from('checklist_templates')
+      .select('*')
+      .eq('frequency', 'daily')
+      .eq('is_active', true)
+      .maybeSingle();
+
+    if (templateError) {
+      setError(templateError.message);
+      setChecklistLoading(false);
+      return;
+    }
+
+    if (!templateData) {
+      setError('Aucun modèle de contrôle quotidien actif trouvé.');
+      setChecklistLoading(false);
+      return;
+    }
+
+    setTemplate(templateData);
+
+    const { data: itemsData, error: itemsError } = await supabase
+      .from('checklist_items')
+      .select('*')
+      .eq('template_id', templateData.id)
+      .eq('is_active', true)
+      .order('position');
+
+    if (itemsError) {
+      setError(itemsError.message);
+    } else {
+      setItems(itemsData || []);
+      setAnswers({});
+      setComments({});
+    }
+
+    setChecklistLoading(false);
   }
 
   async function handleLogin(event) {
@@ -99,7 +155,7 @@ function App() {
 
     setShowForm(false);
     setEditing(null);
-    setForm(emptyVehicle);
+    setForm({ name: '', registration: '', vehicle_type: 'thermique' });
     await loadVehicles();
   }
 
@@ -116,7 +172,7 @@ function App() {
 
   function openAdd() {
     setEditing(null);
-    setForm(emptyVehicle);
+    setForm({ name: '', registration: '', vehicle_type: 'thermique' });
     setShowForm(true);
     setError('');
   }
@@ -152,6 +208,77 @@ function App() {
 
     if (error) setError(error.message);
     else await loadVehicles();
+  }
+
+  async function saveDailyInspection(event) {
+    event.preventDefault();
+    setError('');
+    setSuccess('');
+
+    if (!selectedVehicle) {
+      setError('Sélectionne un véhicule.');
+      return;
+    }
+
+    if (items.length === 0) {
+      setError('Aucun point de contrôle disponible.');
+      return;
+    }
+
+    const unanswered = items.filter(item => !answers[item.id]);
+
+    if (unanswered.length > 0) {
+      setError(`Il reste ${unanswered.length} point(s) de contrôle sans réponse.`);
+      return;
+    }
+
+    setLoading(true);
+
+    const { data: inspection, error: inspectionError } = await supabase
+      .from('inspections')
+      .insert({
+        vehicle_id: selectedVehicle,
+        template_id: template.id,
+        frequency: 'daily',
+        performed_by: session.user.id
+      })
+      .select()
+      .single();
+
+    if (inspectionError) {
+      setError(inspectionError.message);
+      setLoading(false);
+      return;
+    }
+
+    const answerRows = items.map(item => ({
+      inspection_id: inspection.id,
+      item_id: item.id,
+      answer: answers[item.id],
+      comment: comments[item.id]?.trim() || null
+    }));
+
+    const { error: answersError } = await supabase
+      .from('inspection_answers')
+      .insert(answerRows);
+
+    if (answersError) {
+      setError(
+        `Le contrôle a été créé, mais les réponses n'ont pas toutes été enregistrées : ${answersError.message}`
+      );
+      setLoading(false);
+      return;
+    }
+
+    const vehicle = vehicles.find(v => v.id === selectedVehicle);
+
+    setSuccess(
+      `Contrôle quotidien enregistré pour ${vehicle?.name || 'le véhicule'}.`
+    );
+    setAnswers({});
+    setComments({});
+    setSelectedVehicle('');
+    setLoading(false);
   }
 
   async function handleLogout() {
@@ -221,13 +348,21 @@ function App() {
           >
             Tableau de bord
           </div>
+
           <div
             className={page === 'vehicles' ? 'active' : ''}
             onClick={() => { setPage('vehicles'); setShowForm(false); }}
           >
             Mes véhicules
           </div>
-          <div>Contrôles quotidiens</div>
+
+          <div
+            className={page === 'daily' ? 'active' : ''}
+            onClick={() => { setPage('daily'); setShowForm(false); }}
+          >
+            Contrôles quotidiens
+          </div>
+
           <div>Contrôles hebdomadaires</div>
           <div>Anomalies</div>
           <div>Historique</div>
@@ -237,19 +372,37 @@ function App() {
       <main className="content">
         <header>
           <div>
-            <h1>{page === 'dashboard' ? 'Tableau de bord' : 'Mes véhicules'}</h1>
+            <h1>
+              {page === 'dashboard' && 'Tableau de bord'}
+              {page === 'vehicles' && 'Mes véhicules'}
+              {page === 'daily' && 'Contrôles quotidiens'}
+            </h1>
             <p>Suivi et entretien de votre parc automobile</p>
           </div>
           <button onClick={handleLogout}>Déconnexion</button>
         </header>
 
         {error && (
-          <p style={{ color: '#c0392b', background: '#fff0f0', padding: 12 }}>
+          <p style={{
+            color: '#c0392b',
+            background: '#fff0f0',
+            padding: 12,
+            borderRadius: 8
+          }}>
             {error}
           </p>
         )}
 
-        {loading && <p>Chargement...</p>}
+        {success && (
+          <p style={{
+            color: '#176b42',
+            background: '#eaf7ef',
+            padding: 12,
+            borderRadius: 8
+          }}>
+            {success}
+          </p>
+        )}
 
         {page === 'dashboard' && (
           <>
@@ -362,9 +515,129 @@ function App() {
                 </p>
               </article>
             ))}
+          </section>
+        )}
 
-            {!loading && vehicles.length === 0 && (
-              <p>Aucun véhicule actif pour le moment.</p>
+        {page === 'daily' && (
+          <section className="panel">
+            <h2>Effectuer un contrôle quotidien</h2>
+            <p>Les réponses doivent être renseignées pour chaque point.</p>
+
+            {checklistLoading && <p>Chargement de la liste de contrôle...</p>}
+
+            {!checklistLoading && template && (
+              <form onSubmit={saveDailyInspection}>
+                <label><strong>Véhicule à contrôler</strong></label>
+                <select
+                  value={selectedVehicle}
+                  onChange={e => setSelectedVehicle(e.target.value)}
+                  required
+                  style={{
+                    display: 'block',
+                    width: '100%',
+                    maxWidth: 450,
+                    padding: 12,
+                    margin: '10px 0 25px'
+                  }}
+                >
+                  <option value="">Sélectionner un véhicule</option>
+                  {vehicles.filter(v => !v.is_in_garage).map(vehicle => (
+                    <option key={vehicle.id} value={vehicle.id}>
+                      {vehicle.name} {vehicle.registration ? `– ${vehicle.registration}` : ''}
+                    </option>
+                  ))}
+                </select>
+
+                {vehicles.length > 0 && vehicles.every(v => v.is_in_garage) && (
+                  <p>Tous les véhicules sont actuellement au garage.</p>
+                )}
+
+                {items.map((item, index) => (
+                  <article key={item.id} style={{
+                    border: '1px solid #e5e7eb',
+                    borderRadius: 10,
+                    padding: 16,
+                    marginBottom: 14
+                  }}>
+                    <strong>{index + 1}. {item.label}</strong>
+
+                    <div style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: 16,
+                      marginTop: 14
+                    }}>
+                      <label>
+                        <input
+                          type="radio"
+                          name={`answer-${item.id}`}
+                          checked={answers[item.id] === 'ok'}
+                          onChange={() => setAnswers({
+                            ...answers,
+                            [item.id]: 'ok'
+                          })}
+                        />
+                        {' '}Conforme
+                      </label>
+
+                      <label>
+                        <input
+                          type="radio"
+                          name={`answer-${item.id}`}
+                          checked={answers[item.id] === 'anomaly'}
+                          onChange={() => setAnswers({
+                            ...answers,
+                            [item.id]: 'anomaly'
+                          })}
+                        />
+                        {' '}Anomalie
+                      </label>
+
+                      <label>
+                        <input
+                          type="radio"
+                          name={`answer-${item.id}`}
+                          checked={answers[item.id] === 'not_applicable'}
+                          onChange={() => setAnswers({
+                            ...answers,
+                            [item.id]: 'not_applicable'
+                          })}
+                        />
+                        {' '}Non applicable
+                      </label>
+                    </div>
+
+                    {answers[item.id] === 'anomaly' && (
+                      <div style={{ marginTop: 12 }}>
+                        <label>Précisions sur l'anomalie</label>
+                        <textarea
+                          value={comments[item.id] || ''}
+                          onChange={e => setComments({
+                            ...comments,
+                            [item.id]: e.target.value
+                          })}
+                          placeholder="Décris l'anomalie constatée..."
+                          rows={3}
+                          style={{
+                            display: 'block',
+                            width: '100%',
+                            padding: 10,
+                            marginTop: 8
+                          }}
+                        />
+                      </div>
+                    )}
+                  </article>
+                ))}
+
+                <button type="submit" disabled={loading || items.length === 0}>
+                  {loading ? 'Enregistrement...' : 'Valider le contrôle quotidien'}
+                </button>
+              </form>
+            )}
+
+            {!checklistLoading && items.length === 0 && !error && (
+              <p>Aucun point de contrôle n'a été trouvé.</p>
             )}
           </section>
         )}
