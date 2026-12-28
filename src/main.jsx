@@ -477,7 +477,12 @@ async function saveInspection(event) {
             Contrôles quotidiens
           </div>
 
-          <div>Contrôles hebdomadaires</div>
+         <div
+  className={page === 'weekly' ? 'active' : ''}
+  onClick={() => { setPage('weekly'); setShowForm(false); }}
+>
+  Contrôles hebdomadaires
+</div>
           <div>Anomalies</div>
           <div>Historique</div>
         </nav>
@@ -489,7 +494,7 @@ async function saveInspection(event) {
             <h1>
               {page === 'dashboard' && 'Tableau de bord'}
               {page === 'vehicles' && 'Mes véhicules'}
-              {page === 'daily' && 'Contrôles quotidiens'}
+              {page === 'weekly' && 'Contrôles hebdomadaires'}
             </h1>
             <p>Suivi et entretien de votre parc automobile</p>
           </div>
