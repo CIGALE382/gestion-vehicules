@@ -640,7 +640,7 @@ async function saveInspection(event) {
             {checklistLoading && <p>Chargement de la liste de contrôle...</p>}
 
             {!checklistLoading && template && (
-              <form onSubmit={saveDailyInspection}>
+             <form onSubmit={saveInspection}>
                 <label><strong>Véhicule à contrôler</strong></label>
                 <select
                   value={selectedVehicle}
@@ -745,7 +745,7 @@ async function saveInspection(event) {
                 ))}
 
                 <button type="submit" disabled={loading || items.length === 0}>
-                  {loading ? 'Enregistrement...' : 'Valider le contrôle quotidien'}
+                  {loading ? 'Enregistrement...' : 'Valider le contrôle'}
                 </button>
               </form>
             )}
