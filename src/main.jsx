@@ -49,9 +49,51 @@ function App() {
 
  useEffect(() => {
   if (session && (page === 'daily' || page === 'weekly')) {
-    loadChecklist(page === 'daily' ? 'daily' : 'weekly');
+    async function loadChecklist(frequency) {
+  setChecklistLoading(true);
+  setError('');
+  setSuccess('');
+  setTemplate(null);
+  setItems([]);
+
+  const { data: templateData, error: templateError } = await supabase
+    .from('checklist_templates')
+    .select('*')
+    .eq('frequency', frequency)
+    .eq('is_active', true)
+    .maybeSingle();
+
+  if (templateError) {
+    setError(templateError.message);
+    setChecklistLoading(false);
+    return;
   }
-}, [session, page]);
+
+  if (!templateData) {
+    setError('Aucun modèle de contrôle actif trouvé.');
+    setChecklistLoading(false);
+    return;
+  }
+
+  setTemplate(templateData);
+
+  const { data: itemsData, error: itemsError } = await supabase
+    .from('checklist_items')
+    .select('*')
+    .eq('template_id', templateData.id)
+    .eq('is_active', true)
+    .order('position');
+
+  if (itemsError) {
+    setError(itemsError.message);
+  } else {
+    setItems(itemsData || []);
+    setAnswers({});
+    setComments({});
+  }
+
+  setChecklistLoading(false);
+}
 
   async function loadVehicles() {
     setLoading(true);
