@@ -47,11 +47,11 @@ function App() {
     if (session) loadVehicles();
   }, [session]);
 
-  useEffect(() => {
-    if (session && page === 'daily') {
-      loadDailyChecklist();
-    }
-  }, [session, page]);
+ useEffect(() => {
+  if (session && (page === 'daily' || page === 'weekly')) {
+    loadChecklist(page === 'daily' ? 'daily' : 'weekly');
+  }
+}, [session, page]);
 
   async function loadVehicles() {
     setLoading(true);
