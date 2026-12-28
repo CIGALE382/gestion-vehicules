@@ -637,9 +637,11 @@ async function saveInspection(event) {
           </section>
         )}
 
-        {page === 'daily' && (
+       {(page === 'daily' || page === 'weekly') && (
           <section className="panel">
-            <h2>Effectuer un contrôle quotidien</h2>
+            <h2>
+  Effectuer un contrôle {page === 'daily' ? 'quotidien' : 'hebdomadaire'}
+</h2>
             <p>Les réponses doivent être renseignées pour chaque point.</p>
 
             {checklistLoading && <p>Chargement de la liste de contrôle...</p>}
