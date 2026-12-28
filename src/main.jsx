@@ -31,6 +31,9 @@ function App() {
   const [anomalies, setAnomalies] = useState([]);
   const [resolutionComments, setResolutionComments] = useState({});
   const [anomalyLoading, setAnomalyLoading] = useState(false);
+  const [history, setHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [expandedInspection, setExpandedInspection] = useState(null);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data, error: sessionError }) => {
@@ -62,6 +65,9 @@ function App() {
     }
     if (session && page === 'anomalies') {
       loadAnomalies();
+    }
+    if (session && page === 'history') {
+      loadHistory();
     }
   }, [session, page]);
 
@@ -148,6 +154,90 @@ function App() {
     }
 
     setAnomalyLoading(false);
+  }
+
+  async function loadHistory() {
+    setHistoryLoading(true);
+    setError('');
+
+    const { data: inspectionsData, error: inspectionsError } = await supabase
+      .from('inspections')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (inspectionsError) {
+      setError(inspectionsError.message);
+      setHistory([]);
+      setHistoryLoading(false);
+      return;
+    }
+
+    const inspections = inspectionsData || [];
+    if (inspections.length === 0) {
+      setHistory([]);
+      setHistoryLoading(false);
+      return;
+    }
+
+    const vehicleIds = [...new Set(inspections.map(row => row.vehicle_id).filter(Boolean))];
+    const inspectionIds = inspections.map(row => row.id);
+
+    const { data: vehicleData, error: vehicleError } = await supabase
+      .from('vehicles')
+      .select('id, name, registration')
+      .in('id', vehicleIds);
+
+    const { data: answerData, error: answerError } = await supabase
+      .from('inspection_answers')
+      .select('*')
+      .in('inspection_id', inspectionIds);
+
+    if (vehicleError || answerError) {
+      setError(vehicleError?.message || answerError?.message);
+      setHistory([]);
+      setHistoryLoading(false);
+      return;
+    }
+
+    const answerRows = answerData || [];
+    const itemIds = [...new Set(answerRows.map(row => row.item_id).filter(Boolean))];
+    let itemData = [];
+
+    if (itemIds.length > 0) {
+      const { data, error: itemError } = await supabase
+        .from('checklist_items')
+        .select('id, label, position')
+        .in('id', itemIds);
+
+      if (itemError) {
+        setError(itemError.message);
+        setHistory([]);
+        setHistoryLoading(false);
+        return;
+      }
+      itemData = data || [];
+    }
+
+    const vehicleMap = Object.fromEntries((vehicleData || []).map(row => [row.id, row]));
+    const itemMap = Object.fromEntries(itemData.map(row => [row.id, row]));
+    const answersByInspection = {};
+
+    answerRows.forEach(row => {
+      if (!answersByInspection[row.inspection_id]) answersByInspection[row.inspection_id] = [];
+      answersByInspection[row.inspection_id].push({
+        ...row,
+        item: itemMap[row.item_id]
+      });
+    });
+
+    setHistory(inspections.map(row => ({
+      ...row,
+      vehicle: vehicleMap[row.vehicle_id],
+      answers: (answersByInspection[row.id] || []).sort(
+        (a, b) => (a.item?.position ?? 0) - (b.item?.position ?? 0)
+      )
+    })));
+    setHistoryLoading(false);
   }
 
   async function resolveAnomaly(anomaly) {
@@ -456,7 +546,12 @@ function App() {
           >
             Anomalies
           </div>
-          <div>Historique</div>
+          <div
+            className={page === 'history' ? 'active' : ''}
+            onClick={() => { setPage('history'); setShowForm(false); setError(''); setSuccess(''); }}
+          >
+            Historique
+          </div>
         </nav>
       </aside>
 
@@ -469,6 +564,7 @@ function App() {
               {page === 'daily' && 'Contrôles quotidiens'}
               {page === 'weekly' && 'Contrôles hebdomadaires'}
               {page === 'anomalies' && 'Suivi des anomalies'}
+              {page === 'history' && 'Historique des contrôles'}
             </h1>
             <p>Suivi et entretien de votre parc automobile</p>
           </div>
@@ -710,6 +806,85 @@ function App() {
                       <button onClick={() => resolveAnomaly(anomaly)}>
                         Marquer comme résolue
                       </button>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </section>
+        )}
+
+        {page === 'history' && (
+          <section className="panel">
+            <h2>Historique des contrôles</h2>
+            <p>Retrouve les contrôles déjà réalisés et consulte le détail de chaque réponse.</p>
+
+            {historyLoading && <p>Chargement de l'historique...</p>}
+
+            {!historyLoading && history.length === 0 && (
+              <p>Aucun contrôle enregistré pour le moment.</p>
+            )}
+
+            {history.map(inspection => {
+              const isExpanded = expandedInspection === inspection.id;
+              const frequencyLabel = inspection.frequency === 'daily' ? 'Contrôle quotidien' : 'Contrôle hebdomadaire';
+              return (
+                <article key={inspection.id} style={{
+                  border: '1px solid #e5e7eb',
+                  borderRadius: 10,
+                  padding: 16,
+                  marginTop: 14
+                }}>
+                  <div style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: 12
+                  }}>
+                    <div>
+                      <strong>{inspection.vehicle?.name || 'Véhicule inconnu'}</strong>
+                      {inspection.vehicle?.registration && (
+                        <span style={{ color: '#777', marginLeft: 8 }}>{inspection.vehicle.registration}</span>
+                      )}
+                      <p style={{ margin: '6px 0 0', color: '#777', fontSize: 13 }}>
+                        {inspection.created_at
+                          ? new Date(inspection.created_at).toLocaleString('fr-FR')
+                          : 'Date non renseignée'}
+                      </p>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <span>{frequencyLabel}</span>
+                      <button type="button" onClick={() => setExpandedInspection(isExpanded ? null : inspection.id)}>
+                        {isExpanded ? 'Masquer le détail' : 'Voir le détail'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {isExpanded && (
+                    <div style={{ marginTop: 16, borderTop: '1px solid #eee', paddingTop: 12 }}>
+                      {inspection.answers.length === 0 && <p>Aucune réponse enregistrée pour ce contrôle.</p>}
+                      {inspection.answers.map((answer, index) => {
+                        const answerLabel = answer.answer === 'ok'
+                          ? 'Conforme'
+                          : answer.answer === 'anomaly'
+                            ? 'Anomalie'
+                            : answer.answer === 'not_applicable'
+                              ? 'Non applicable'
+                              : answer.answer;
+                        return (
+                          <div key={answer.id || `${inspection.id}-${index}`} style={{
+                            padding: '10px 0',
+                            borderBottom: '1px solid #f0f0f0'
+                          }}>
+                            <strong>{answer.item?.label || 'Point de contrôle'}</strong>
+                            <p style={{ margin: '5px 0', color: answer.answer === 'anomaly' ? '#b45309' : '#555' }}>
+                              {answerLabel}
+                            </p>
+                            {answer.comment && <p style={{ margin: '5px 0', color: '#777' }}>Commentaire : {answer.comment}</p>}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </article>
