@@ -34,6 +34,8 @@ function App() {
   const [history, setHistory] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [expandedInspection, setExpandedInspection] = useState(null);
+  const [dashboardStats, setDashboardStats] = useState({ dailyVehicles: 0, openAnomalies: 0 });
+  const [dashboardLoading, setDashboardLoading] = useState(false);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data, error: sessionError }) => {
@@ -60,6 +62,9 @@ function App() {
   }, [session]);
 
   useEffect(() => {
+    if (session && page === 'dashboard') {
+      loadDashboardStats();
+    }
     if (session && (page === 'daily' || page === 'weekly')) {
       loadChecklist(page === 'daily' ? 'daily' : 'weekly');
     }
@@ -135,6 +140,39 @@ function App() {
     }
 
     setChecklistLoading(false);
+  }
+
+  async function loadDashboardStats() {
+    setDashboardLoading(true);
+
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const tomorrowStart = new Date(todayStart);
+    tomorrowStart.setDate(tomorrowStart.getDate() + 1);
+
+    const { data: todayInspections, error: todayError } = await supabase
+      .from('inspections')
+      .select('vehicle_id')
+      .eq('frequency', 'daily')
+      .gte('performed_at', todayStart.toISOString())
+      .lt('performed_at', tomorrowStart.toISOString());
+
+    const { count: openAnomalies, error: anomalyError } = await supabase
+      .from('anomalies')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', 'open');
+
+    if (todayError || anomalyError) {
+      setError(todayError?.message || anomalyError?.message || 'Impossible de charger les indicateurs.');
+    } else {
+      const completedVehicleIds = new Set((todayInspections || []).map(row => row.vehicle_id).filter(Boolean));
+      setDashboardStats({
+        dailyVehicles: completedVehicleIds.size,
+        openAnomalies: openAnomalies || 0
+      });
+    }
+
+    setDashboardLoading(false);
   }
 
   async function loadAnomalies() {
@@ -607,11 +645,11 @@ function App() {
               </article>
               <article>
                 <span>Contrôles du jour</span>
-                <strong>0 / {vehicles.length}</strong>
+                <strong>{dashboardLoading ? '…' : `${dashboardStats.dailyVehicles} / ${vehicles.length}`}</strong>
               </article>
               <article>
                 <span>Anomalies ouvertes</span>
-                <strong>0</strong>
+                <strong>{dashboardLoading ? '…' : dashboardStats.openAnomalies}</strong>
               </article>
               <article>
                 <span>Véhicules au garage</span>
