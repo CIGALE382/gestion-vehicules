@@ -127,7 +127,10 @@ async function saveInspection(event) {
   setSuccess('');
   setTemplate(null);
   setItems([]);
-
+ async function loadDailyChecklist() {
+    setChecklistLoading(true);
+    setError('');
+    setSuccess('');
   const { data: templateData, error: templateError } = await supabase
     .from('checklist_templates')
     .select('*')
@@ -183,10 +186,6 @@ async function saveInspection(event) {
     setLoading(false);
   }
 
-  async function loadDailyChecklist() {
-    setChecklistLoading(true);
-    setError('');
-    setSuccess('');
 
     const { data: templateData, error: templateError } = await supabase
       .from('checklist_templates')
