@@ -665,7 +665,7 @@ async function saveInspection(event) {
             {!checklistLoading && items.length === 0 && !error && (
               <p>Aucun point de contrôle n'a été trouvé.</p>
             )}
-          </section>
+                   </section>
         )}
       </main>
     </div>
