@@ -28,6 +28,9 @@ function App() {
   const [selectedVehicle, setSelectedVehicle] = useState('');
   const [answers, setAnswers] = useState({});
   const [comments, setComments] = useState({});
+  const [anomalies, setAnomalies] = useState([]);
+  const [resolutionComments, setResolutionComments] = useState({});
+  const [anomalyLoading, setAnomalyLoading] = useState(false);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data, error: sessionError }) => {
@@ -56,6 +59,9 @@ function App() {
   useEffect(() => {
     if (session && (page === 'daily' || page === 'weekly')) {
       loadChecklist(page === 'daily' ? 'daily' : 'weekly');
+    }
+    if (session && page === 'anomalies') {
+      loadAnomalies();
     }
   }, [session, page]);
 
@@ -123,6 +129,47 @@ function App() {
     }
 
     setChecklistLoading(false);
+  }
+
+  async function loadAnomalies() {
+    setAnomalyLoading(true);
+    setError('');
+
+    const { data, error: anomaliesError } = await supabase
+      .from('anomalies')
+      .select('*')
+      .order('reported_at', { ascending: false });
+
+    if (anomaliesError) {
+      setError(anomaliesError.message);
+      setAnomalies([]);
+    } else {
+      setAnomalies(data || []);
+    }
+
+    setAnomalyLoading(false);
+  }
+
+  async function resolveAnomaly(anomaly) {
+    setError('');
+    setSuccess('');
+
+    const { error: updateError } = await supabase
+      .from('anomalies')
+      .update({
+        status: 'resolved',
+        resolved_at: new Date().toISOString(),
+        resolution_comment: resolutionComments[anomaly.id]?.trim() || null
+      })
+      .eq('id', anomaly.id);
+
+    if (updateError) {
+      setError(updateError.message);
+      return;
+    }
+
+    setSuccess('Anomalie marquée comme résolue.');
+    await loadAnomalies();
   }
 
   async function handleLogin(event) {
@@ -403,7 +450,12 @@ function App() {
             Contrôles hebdomadaires
           </div>
 
-          <div>Anomalies</div>
+          <div
+            className={page === 'anomalies' ? 'active' : ''}
+            onClick={() => { setPage('anomalies'); setShowForm(false); setError(''); setSuccess(''); }}
+          >
+            Anomalies
+          </div>
           <div>Historique</div>
         </nav>
       </aside>
@@ -416,6 +468,7 @@ function App() {
               {page === 'vehicles' && 'Mes véhicules'}
               {page === 'daily' && 'Contrôles quotidiens'}
               {page === 'weekly' && 'Contrôles hebdomadaires'}
+              {page === 'anomalies' && 'Suivi des anomalies'}
             </h1>
             <p>Suivi et entretien de votre parc automobile</p>
           </div>
@@ -569,6 +622,99 @@ function App() {
                 </p>
               </article>
             ))}
+          </section>
+        )}
+
+        {page === 'anomalies' && (
+          <section className="panel">
+            <h2>Suivi des anomalies</h2>
+            <p>Retrouve ici les anomalies signalées lors des contrôles des véhicules.</p>
+
+            {anomalyLoading && <p>Chargement des anomalies...</p>}
+
+            {!anomalyLoading && anomalies.length === 0 && (
+              <p>Aucune anomalie enregistrée pour le moment.</p>
+            )}
+
+            {anomalies.map(anomaly => {
+              const vehicle = vehicles.find(v => v.id === anomaly.vehicle_id);
+              const isOpen = anomaly.status === 'open';
+
+              return (
+                <article key={anomaly.id} style={{
+                  border: '1px solid #e5e7eb',
+                  borderRadius: 10,
+                  padding: 18,
+                  marginTop: 14
+                }}>
+                  <div style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: 10
+                  }}>
+                    <strong>{vehicle?.name || 'Véhicule inconnu'}</strong>
+                    <span style={{
+                      color: isOpen ? '#b45309' : '#176b42',
+                      background: isOpen ? '#fff7ed' : '#eaf7ef',
+                      padding: '5px 10px',
+                      borderRadius: 20,
+                      fontSize: 13
+                    }}>
+                      {isOpen ? 'À traiter' : 'Résolue'}
+                    </span>
+                  </div>
+
+                  <p style={{ marginBottom: 8 }}>
+                    <strong>Description :</strong> {anomaly.description || 'Aucune description'}
+                  </p>
+                  <p style={{ color: '#777', fontSize: 13, margin: '6px 0' }}>
+                    Signalée le : {anomaly.reported_at
+                      ? new Date(anomaly.reported_at).toLocaleString('fr-FR')
+                      : 'Date non renseignée'}
+                  </p>
+
+                  {!isOpen && (
+                    <>
+                      <p style={{ color: '#777', fontSize: 13, margin: '6px 0' }}>
+                        Résolue le : {anomaly.resolved_at
+                          ? new Date(anomaly.resolved_at).toLocaleString('fr-FR')
+                          : 'Date non renseignée'}
+                      </p>
+                      {anomaly.resolution_comment && (
+                        <p><strong>Commentaire de résolution :</strong> {anomaly.resolution_comment}</p>
+                      )}
+                    </>
+                  )}
+
+                  {isOpen && (
+                    <div style={{ marginTop: 14 }}>
+                      <label>Commentaire de résolution (facultatif)</label>
+                      <textarea
+                        value={resolutionComments[anomaly.id] || ''}
+                        onChange={e => setResolutionComments({
+                          ...resolutionComments,
+                          [anomaly.id]: e.target.value
+                        })}
+                        rows={2}
+                        placeholder="Ex. : pneu remplacé, feu réparé..."
+                        style={{
+                          display: 'block',
+                          width: '100%',
+                          padding: 10,
+                          marginTop: 8,
+                          marginBottom: 10
+                        }}
+                      />
+                      <button onClick={() => resolveAnomaly(anomaly)}>
+                        Marquer comme résolue
+                      </button>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
           </section>
         )}
 
