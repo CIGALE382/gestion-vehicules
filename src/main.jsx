@@ -49,7 +49,79 @@ function App() {
 
  useEffect(() => {
   if (session && (page === 'daily' || page === 'weekly')) {
-    async function loadChecklist(frequency) {
+   
+async function saveInspection(event) {
+  event.preventDefault();
+  setError('');
+  setSuccess('');
+
+  if (!selectedVehicle) {
+    setError('Sélectionne un véhicule.');
+    return;
+  }
+
+  if (items.length === 0) {
+    setError('Aucun point de contrôle disponible.');
+    return;
+  }
+
+  const unanswered = items.filter(item => !answers[item.id]);
+
+  if (unanswered.length > 0) {
+    setError(`Il reste ${unanswered.length} point(s) de contrôle sans réponse.`);
+    return;
+  }
+
+  setLoading(true);
+
+  const frequency = page === 'daily' ? 'daily' : 'weekly';
+
+  const { data: inspection, error: inspectionError } = await supabase
+    .from('inspections')
+    .insert({
+      vehicle_id: selectedVehicle,
+      template_id: template.id,
+      frequency,
+      performed_by: session.user.id
+    })
+    .select()
+    .single();
+
+  if (inspectionError) {
+    setError(inspectionError.message);
+    setLoading(false);
+    return;
+  }
+
+  const answerRows = items.map(item => ({
+    inspection_id: inspection.id,
+    item_id: item.id,
+    answer: answers[item.id],
+    comment: comments[item.id]?.trim() || null
+  }));
+
+  const { error: answersError } = await supabase
+    .from('inspection_answers')
+    .insert(answerRows);
+
+  if (answersError) {
+    setError(`Le contrôle a été créé, mais les réponses n'ont pas toutes été enregistrées : ${answersError.message}`);
+    setLoading(false);
+    return;
+  }
+
+  const vehicle = vehicles.find(v => v.id === selectedVehicle);
+
+  setSuccess(
+    `Contrôle ${frequency === 'daily' ? 'quotidien' : 'hebdomadaire'} enregistré pour ${vehicle?.name || 'le véhicule'}.`
+  );
+
+  setAnswers({});
+  setComments({});
+  setSelectedVehicle('');
+  setLoading(false);
+}
+
   setChecklistLoading(true);
   setError('');
   setSuccess('');
