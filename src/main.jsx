@@ -163,7 +163,7 @@ function App() {
     const { data: inspectionsData, error: inspectionsError } = await supabase
       .from('inspections')
       .select('*')
-      .order('created_at', { ascending: false });
+      .order('performed_at', { ascending: false });
 
     if (inspectionsError) {
       setError(inspectionsError.message);
@@ -848,8 +848,8 @@ function App() {
                         <span style={{ color: '#777', marginLeft: 8 }}>{inspection.vehicle.registration}</span>
                       )}
                       <p style={{ margin: '6px 0 0', color: '#777', fontSize: 13 }}>
-                        {inspection.created_at
-                          ? new Date(inspection.created_at).toLocaleString('fr-FR')
+                        {inspection.performed_at
+                          ? new Date(inspection.performed_at).toLocaleString('fr-FR')
                           : 'Date non renseignée'}
                       </p>
                     </div>
