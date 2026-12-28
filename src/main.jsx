@@ -1,235 +1,58 @@
 
-import React, { useEffect, useState } from 'react';
-import ReactDOM from 'react-dom/client';
-import './style.css';
-import { supabase } from './lib/supabase';
-
-function App() {
-  const [session, setSession] = useState(null);
-  const [authLoading, setAuthLoading] = useState(true);
-  const [vehicles, setVehicles] = useState([]);
-  const [page, setPage] = useState('dashboard');
-  const [loading, setLoading] = useState(false);
-  const [checklistLoading, setChecklistLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [editing, setEditing] = useState(null);
-  const [showForm, setShowForm] = useState(false);
-
-  const [form, setForm] = useState({
-    name: '',
-    registration: '',
-    vehicle_type: 'thermique'
-  });
-
-  const [template, setTemplate] = useState(null);
-  const [items, setItems] = useState([]);
-  const [selectedVehicle, setSelectedVehicle] = useState('');
-  const [answers, setAnswers] = useState({});
-  const [comments, setComments] = useState({});
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
-      setAuthLoading(false);
-    });
+    if (session && (page === 'daily' || page === 'weekly')) {
+      loadChecklist(page === 'daily' ? 'daily' : 'weekly');
+    }
+  }, [session, page]);
 
-    const { data: listener } = supabase.auth.onAuthStateChange(
-      (_event, session) => setSession(session)
-    );
-
-    return () => listener.subscription.unsubscribe();
-  }, []);
-
-  useEffect(() => {
-    if (session) loadVehicles();
-  }, [session]);
-
- useEffect(() => {
-  if (session && (page === 'daily' || page === 'weekly')) {
-   
-async function saveInspection(event) {
-  event.preventDefault();
-  setError('');
-  setSuccess('');
-
-  if (!selectedVehicle) {
-    setError('Sélectionne un véhicule.');
-    return;
-  }
-
-  if (items.length === 0) {
-    setError('Aucun point de contrôle disponible.');
-    return;
-  }
-
-  const unanswered = items.filter(item => !answers[item.id]);
-
-  if (unanswered.length > 0) {
-    setError(`Il reste ${unanswered.length} point(s) de contrôle sans réponse.`);
-    return;
-  }
-
-  setLoading(true);
-
-  const frequency = page === 'daily' ? 'daily' : 'weekly';
-
-  const { data: inspection, error: inspectionError } = await supabase
-    .from('inspections')
-    .insert({
-      vehicle_id: selectedVehicle,
-      template_id: template.id,
-      frequency,
-      performed_by: session.user.id
-    })
-    .select()
-    .single();
-
-  if (inspectionError) {
-    setError(inspectionError.message);
-    setLoading(false);
-    return;
-  }
-
-  const answerRows = items.map(item => ({
-    inspection_id: inspection.id,
-    item_id: item.id,
-    answer: answers[item.id],
-    comment: comments[item.id]?.trim() || null
-  }));
-
-  const { error: answersError } = await supabase
-    .from('inspection_answers')
-    .insert(answerRows);
-
-  if (answersError) {
-    setError(`Le contrôle a été créé, mais les réponses n'ont pas toutes été enregistrées : ${answersError.message}`);
-    setLoading(false);
-    return;
-  }
-
-  const vehicle = vehicles.find(v => v.id === selectedVehicle);
-
-  setSuccess(
-    `Contrôle ${frequency === 'daily' ? 'quotidien' : 'hebdomadaire'} enregistré pour ${vehicle?.name || 'le véhicule'}.`
-  );
-
-  setAnswers({});
-  setComments({});
-  setSelectedVehicle('');
-  setLoading(false);
-}
-
-  setChecklistLoading(true);
-  setError('');
-  setSuccess('');
-  setTemplate(null);
-  setItems([]);
- async function loadDailyChecklist() {
+  async function loadChecklist(frequency) {
     setChecklistLoading(true);
     setError('');
     setSuccess('');
-  
-  async function handleLogin(event) {
-    event.preventDefault();
-    setError('');
+    setTemplate(null);
+    setItems([]);
 
-    const { error } = await supabase.auth.signInWithPassword({
-      email,
-      password
-    });
+    const { data: templateData, error: templateError } = await supabase
+      .from('checklist_templates')
+      .select('*')
+      .eq('frequency', frequency)
+      .eq('is_active', true)
+      .maybeSingle();
 
-    if (error) setError(error.message);
-  }
-
-  async function saveVehicle(event) {
-    event.preventDefault();
-    setError('');
-
-    const vehicleData = {
-      name: form.name.trim(),
-      registration: form.registration.trim() || null,
-      vehicle_type: form.vehicle_type
-    };
-
-    let result;
-
-    if (editing) {
-      result = await supabase
-        .from('vehicles')
-        .update(vehicleData)
-        .eq('id', editing.id);
-    } else {
-      result = await supabase
-        .from('vehicles')
-        .insert(vehicleData);
-    }
-
-    if (result.error) {
-      setError(result.error.message);
+    if (templateError) {
+      setError(templateError.message);
+      setChecklistLoading(false);
       return;
     }
 
-    setShowForm(false);
-    setEditing(null);
-    setForm({ name: '', registration: '', vehicle_type: 'thermique' });
-    await loadVehicles();
+    if (!templateData) {
+      setError('Aucun modèle de contrôle actif trouvé.');
+      setChecklistLoading(false);
+      return;
+    }
+
+    setTemplate(templateData);
+
+    const { data: itemsData, error: itemsError } = await supabase
+      .from('checklist_items')
+      .select('*')
+      .eq('template_id', templateData.id)
+      .eq('is_active', true)
+      .order('position');
+
+    if (itemsError) {
+      setError(itemsError.message);
+    } else {
+      setItems(itemsData || []);
+      setAnswers({});
+      setComments({});
+    }
+
+    setChecklistLoading(false);
   }
 
-  function openEdit(vehicle) {
-    setEditing(vehicle);
-    setForm({
-      name: vehicle.name || '',
-      registration: vehicle.registration || '',
-      vehicle_type: vehicle.vehicle_type || 'thermique'
-    });
-    setShowForm(true);
-    setError('');
-  }
-
-  function openAdd() {
-    setEditing(null);
-    setForm({ name: '', registration: '', vehicle_type: 'thermique' });
-    setShowForm(true);
-    setError('');
-  }
-
-  async function toggleGarage(vehicle) {
-    setError('');
-
-    const newValue = !vehicle.is_in_garage;
-
-    const { error } = await supabase
-      .from('vehicles')
-      .update({
-        is_in_garage: newValue,
-        garage_since: newValue ? new Date().toISOString() : null
-      })
-      .eq('id', vehicle.id);
-
-    if (error) setError(error.message);
-    else await loadVehicles();
-  }
-
-  async function archiveVehicle(vehicle) {
-    const confirmed = window.confirm(
-      `Archiver le véhicule ${vehicle.name} ? Son historique sera conservé.`
-    );
-
-    if (!confirmed) return;
-
-    const { error } = await supabase
-      .from('vehicles')
-      .update({ is_archived: true })
-      .eq('id', vehicle.id);
-
-    if (error) setError(error.message);
-    else await loadVehicles();
-  }
-
-  async function saveDailyInspection(event) {
+  async function saveInspection(event) {
     event.preventDefault();
     setError('');
     setSuccess('');
@@ -253,12 +76,14 @@ async function saveInspection(event) {
 
     setLoading(true);
 
+    const frequency = page === 'daily' ? 'daily' : 'weekly';
+
     const { data: inspection, error: inspectionError } = await supabase
       .from('inspections')
       .insert({
         vehicle_id: selectedVehicle,
         template_id: template.id,
-        frequency: 'daily',
+        frequency,
         performed_by: session.user.id
       })
       .select()
@@ -282,9 +107,7 @@ async function saveInspection(event) {
       .insert(answerRows);
 
     if (answersError) {
-      setError(
-        `Le contrôle a été créé, mais les réponses n'ont pas toutes été enregistrées : ${answersError.message}`
-      );
+      setError(`Le contrôle a été créé, mais les réponses n'ont pas toutes été enregistrées : ${answersError.message}`);
       setLoading(false);
       return;
     }
@@ -292,68 +115,15 @@ async function saveInspection(event) {
     const vehicle = vehicles.find(v => v.id === selectedVehicle);
 
     setSuccess(
-      `Contrôle quotidien enregistré pour ${vehicle?.name || 'le véhicule'}.`
+      `Contrôle ${frequency === 'daily' ? 'quotidien' : 'hebdomadaire'} enregistré pour ${vehicle?.name || 'le véhicule'}.`
     );
+
     setAnswers({});
     setComments({});
     setSelectedVehicle('');
     setLoading(false);
   }
 
-  async function handleLogout() {
-    await supabase.auth.signOut();
-    setVehicles([]);
-  }
-
-  if (authLoading) return <p>Chargement...</p>;
-
-  if (!session) {
-    return (
-      <div style={{
-        minHeight: '100vh',
-        display: 'flex',
-        justifyContent: 'center',
-        alignItems: 'center',
-        background: '#f3f5f4',
-        padding: 20
-      }}>
-        <form onSubmit={handleLogin} style={{
-          background: 'white',
-          padding: 35,
-          borderRadius: 14,
-          width: '100%',
-          maxWidth: 400
-        }}>
-          <h1 style={{ color: '#173F35' }}>GESTION PARC</h1>
-          <p>Connectez-vous à votre espace de gestion.</p>
-
-          <label>Adresse e-mail</label>
-          <input
-            type="email"
-            value={email}
-            onChange={e => setEmail(e.target.value)}
-            required
-            style={{ width: '100%', padding: 12, margin: '8px 0 18px' }}
-          />
-
-          <label>Mot de passe</label>
-          <input
-            type="password"
-            value={password}
-            onChange={e => setPassword(e.target.value)}
-            required
-            style={{ width: '100%', padding: 12, margin: '8px 0 18px' }}
-          />
-
-          {error && <p style={{ color: '#c0392b' }}>{error}</p>}
-
-          <button type="submit">Se connecter</button>
-        </form>
-      </div>
-    );
-  }
-
-  const garageCount = vehicles.filter(v => v.is_in_garage).length;
 
   return (
     <div className="app">
