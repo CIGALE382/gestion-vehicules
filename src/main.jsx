@@ -305,13 +305,22 @@ function App() {
   async function handleLogin(event) {
     event.preventDefault();
     setError('');
+    setLoading(true);
+
+    const identifiant = email.trim();
+    const loginEmail = identifiant.toLowerCase() === 'johnny'
+      ? 'johnny@gestion-vehicules.local'
+      : identifiant;
 
     const { error: loginError } = await supabase.auth.signInWithPassword({
-      email,
+      email: loginEmail,
       password
     });
 
-    if (loginError) setError(loginError.message);
+    if (loginError) {
+      setError('Identifiant ou mot de passe incorrect.');
+    }
+    setLoading(false);
   }
 
   async function handleLogout() {
@@ -518,9 +527,10 @@ function App() {
           <h1 style={{ color: '#173F35' }}>GESTION PARC</h1>
           <p>Connectez-vous à votre espace de gestion.</p>
 
-          <label>Adresse e-mail</label>
+          <label>Adresse e-mail ou identifiant</label>
           <input
-            type="email"
+            type="text"
+            autoComplete="username"
             value={email}
             onChange={e => setEmail(e.target.value)}
             required
