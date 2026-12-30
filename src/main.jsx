@@ -35,6 +35,7 @@ function App() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [expandedInspection, setExpandedInspection] = useState(null);
   const [dashboardStats, setDashboardStats] = useState({ dailyVehicles: 0, openAnomalies: 0 });
+  const [dailyCompletedVehicleIds, setDailyCompletedVehicleIds] = useState([]);
   const [dashboardLoading, setDashboardLoading] = useState(false);
 
   useEffect(() => {
@@ -170,6 +171,7 @@ function App() {
         dailyVehicles: completedVehicleIds.size,
         openAnomalies: openAnomalies || 0
       });
+      setDailyCompletedVehicleIds([...completedVehicleIds]);
     }
 
     setDashboardLoading(false);
@@ -656,6 +658,59 @@ function App() {
                 <strong>{garageCount}</strong>
               </article>
             </section>
+
+            {!dashboardLoading && (
+              <section className="panel" style={{ marginTop: 20 }}>
+                <h2>Contrôles quotidiens à effectuer</h2>
+                {vehicles.filter(vehicle =>
+                  !vehicle.is_in_garage && !dailyCompletedVehicleIds.includes(vehicle.id)
+                ).length === 0 ? (
+                  <p style={{ color: '#176b42' }}>
+                    Tous les véhicules disponibles ont effectué leur contrôle quotidien.
+                  </p>
+                ) : (
+                  <>
+                    <p>Les véhicules suivants n'ont pas encore été contrôlés aujourd'hui :</p>
+                    {vehicles
+                      .filter(vehicle =>
+                        !vehicle.is_in_garage && !dailyCompletedVehicleIds.includes(vehicle.id)
+                      )
+                      .map(vehicle => (
+                        <article key={vehicle.id} style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          flexWrap: 'wrap',
+                          gap: 12,
+                          padding: 12,
+                          marginTop: 10,
+                          border: '1px solid #e5e7eb',
+                          borderRadius: 8
+                        }}>
+                          <div>
+                            <strong>{vehicle.name}</strong>
+                            {vehicle.registration && (
+                              <span style={{ color: '#777', marginLeft: 8 }}>
+                                {vehicle.registration}
+                              </span>
+                            )}
+                          </div>
+                          <button type="button" onClick={() => setPage('daily')}>
+                            Effectuer le contrôle
+                          </button>
+                        </article>
+                      ))}
+                  </>
+                )}
+                {vehicles.filter(vehicle => vehicle.is_in_garage).length > 0 && (
+                  <p style={{ color: '#777', fontSize: 13, marginTop: 14 }}>
+                    Véhicules au garage non concernés :
+                    {' '}
+                    {vehicles.filter(vehicle => vehicle.is_in_garage).map(vehicle => vehicle.name).join(', ')}.
+                  </p>
+                )}
+              </section>
+            )}
           </>
         )}
 
